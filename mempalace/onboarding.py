@@ -19,6 +19,8 @@ Usage:
 from pathlib import Path
 from mempalace.entity_registry import EntityRegistry
 from mempalace.entity_detector import detect_entities, scan_for_detection
+from mempalace.config import MempalaceConfig
+from mempalace.i18n import available_languages
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -110,6 +112,43 @@ def _ask_mode() -> str:
         elif choice == "3":
             return "combo"
         print("  Please enter 1, 2, or 3.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Step 1.5: Languages for entity detection
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _ask_languages() -> list:
+    """Ask which locales' entity patterns should be applied.
+
+    MemPalace detects people and projects using language-specific regex sets
+    (``mempalace/i18n/<lang>.json``). A bilingual user (e.g. pt-BR + en) gets
+    better recall when both locales are enabled.
+    """
+    langs = available_languages()
+    _hr()
+    print(f"""
+  Entity detection works better when it knows what languages your
+  content is in. Available locales: {", ".join(langs)}
+
+  Press enter to keep English only, or give a comma-separated list
+  (e.g. "en,pt-br" for Portuguese + English).
+""")
+    raw = input("  Languages: ").strip()
+    if not raw:
+        return ["en"]
+    requested = [s.strip() for s in raw.split(",") if s.strip()]
+    valid = [code for code in langs]
+    valid_lower = {c.lower(): c for c in valid}
+    normalized = []
+    for code in requested:
+        canonical = valid_lower.get(code.lower())
+        if canonical and canonical not in normalized:
+            normalized.append(canonical)
+        else:
+            print(f"  (skipping unknown locale: {code})")
+    return normalized or ["en"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -220,7 +259,7 @@ def _ask_wings(mode: str) -> list:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _auto_detect(directory: str, known_people: list) -> list:
+def _auto_detect(directory: str, known_people: list, languages=("en",)) -> list:
     """Scan directory for additional entity candidates."""
     known_names = {p["name"].lower() for p in known_people}
 
@@ -228,7 +267,7 @@ def _auto_detect(directory: str, known_people: list) -> list:
         files = scan_for_detection(directory)
         if not files:
             return []
-        detected = detect_entities(files)
+        detected = detect_entities(files, languages=tuple(languages))
         new_people = [
             e
             for e in detected["people"]
@@ -374,6 +413,13 @@ def run_onboarding(
     # Step 1: Mode
     mode = _ask_mode()
 
+    # Step 1.5: Languages — affects entity detection patterns
+    languages = _ask_languages()
+    try:
+        MempalaceConfig(config_dir=config_dir).set_entity_languages(languages)
+    except OSError:
+        pass  # Best-effort; a write failure shouldn't abort onboarding.
+
     # Step 2: People
     people, aliases = _ask_people(mode)
 
@@ -386,7 +432,7 @@ def run_onboarding(
     # Step 5: Auto-detect additional people from files
     if auto_detect and _yn("\nScan your files for additional names we might have missed?"):
         directory = _ask("Directory to scan", default=directory)
-        detected = _auto_detect(directory, people)
+        detected = _auto_detect(directory, people, languages=languages)
         if detected:
             _hr()
             print(f"\n  Found {len(detected)} additional name candidates:\n")

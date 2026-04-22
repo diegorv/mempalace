@@ -151,6 +151,26 @@ Two Claude Code hooks save periodically and before context compression:
 
 ---
 
+## Configuration
+
+Settings resolve from environment variables first, then `~/.mempalace/config.json`, then built-in defaults.
+
+| Variable | Effect |
+| --- | --- |
+| `MEMPALACE_PALACE_PATH` | Override the palace data directory (default `~/.mempalace/palace`). |
+| `MEMPALACE_ENTITY_LANGUAGES` | Comma-separated locale list for entity detection (e.g. `en,pt-br`). Available locales: `be, de, en, es, fr, hi, id, it, ja, ko, pt-br, ru, zh-CN, zh-TW`. Defaults to `en`. |
+
+Example — bilingual Portuguese + English:
+
+```bash
+export MEMPALACE_ENTITY_LANGUAGES="en,pt-br"
+mempalace mine ~/conversations
+```
+
+`mempalace init` also prompts for languages interactively and persists the choice to `config.json`.
+
+---
+
 ## Requirements
 
 - Python 3.9+

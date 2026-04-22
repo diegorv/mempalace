@@ -6,6 +6,7 @@ from unittest.mock import patch
 from mempalace.onboarding import (
     DEFAULT_WINGS,
     _ask,
+    _ask_languages,
     _ask_mode,
     _ask_people,
     _ask_projects,
@@ -422,6 +423,7 @@ def test_run_onboarding_basic_flow(tmp_path):
     """Test the full onboarding flow with minimal mocking."""
     with (
         patch("mempalace.onboarding._ask_mode", return_value="work"),
+        patch("mempalace.onboarding._ask_languages", return_value=["en"]),
         patch(
             "mempalace.onboarding._ask_people",
             return_value=([{"name": "Bob", "relationship": "boss", "context": "work"}], {}),
@@ -440,6 +442,7 @@ def test_run_onboarding_with_ambiguous_names(tmp_path):
     """Onboarding prints a warning for ambiguous names."""
     with (
         patch("mempalace.onboarding._ask_mode", return_value="personal"),
+        patch("mempalace.onboarding._ask_languages", return_value=["en"]),
         patch(
             "mempalace.onboarding._ask_people",
             return_value=([{"name": "Grace", "relationship": "friend", "context": "personal"}], {}),
@@ -450,3 +453,56 @@ def test_run_onboarding_with_ambiguous_names(tmp_path):
     ):
         registry = run_onboarding(directory=".", config_dir=tmp_path, auto_detect=False)
     assert "Grace" in registry.people
+
+
+def test_run_onboarding_persists_languages_to_config(tmp_path):
+    """Onboarding writes the selected entity languages to ~/.mempalace/config.json."""
+    import json
+
+    with (
+        patch("mempalace.onboarding._ask_mode", return_value="personal"),
+        patch("mempalace.onboarding._ask_languages", return_value=["en", "pt-br"]),
+        patch("mempalace.onboarding._ask_people", return_value=([], {})),
+        patch("mempalace.onboarding._ask_projects", return_value=[]),
+        patch("mempalace.onboarding._ask_wings", return_value=["family"]),
+        patch("mempalace.onboarding._yn", return_value=False),
+        patch("mempalace.onboarding._warn_ambiguous", return_value=[]),
+    ):
+        run_onboarding(directory=".", config_dir=tmp_path, auto_detect=False)
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert cfg["entity_languages"] == ["en", "pt-br"]
+
+
+# ── _ask_languages ────────────────────────────────────────────────────
+
+
+def test_ask_languages_default_english():
+    with patch("builtins.input", return_value=""):
+        assert _ask_languages() == ["en"]
+
+
+def test_ask_languages_bilingual():
+    with patch("builtins.input", return_value="en,pt-br"):
+        result = _ask_languages()
+    assert "en" in result
+    assert "pt-br" in result
+
+
+def test_ask_languages_canonicalizes_case():
+    """Mixed-case input maps to canonical filenames (e.g. 'ZH-CN' → 'zh-CN')."""
+    with patch("builtins.input", return_value="ZH-CN"):
+        result = _ask_languages()
+    assert result == ["zh-CN"]
+
+
+def test_ask_languages_drops_unknown_and_falls_back_to_english():
+    with patch("builtins.input", return_value="klingon,sindarin"):
+        result = _ask_languages()
+    assert result == ["en"]
+
+
+def test_ask_languages_dedupes():
+    with patch("builtins.input", return_value="en,en,pt-br,EN"):
+        result = _ask_languages()
+    assert result.count("en") == 1
+    assert "pt-br" in result
