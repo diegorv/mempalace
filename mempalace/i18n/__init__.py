@@ -281,5 +281,137 @@ def _dedupe(items: list) -> list:
     return out
 
 
+# Cache: tuple(langs) -> merged AAAK signals dict
+_aaak_cache: dict = {}
+# Cache: tuple(langs) -> merged registry patterns dict
+_registry_cache: dict = {}
+
+
+def _load_section(lang: str, section: str) -> dict:
+    """Load an arbitrary top-level section from one locale. Returns {} if missing."""
+    canonical = _canonical_lang(lang)
+    if canonical is None:
+        return {}
+    lang_file = _LANG_DIR / f"{canonical}.json"
+    try:
+        data = json.loads(lang_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    val = data.get(section, {})
+    return val if isinstance(val, dict) else {}
+
+
+def get_aaak_signals(languages=("en",)) -> dict:
+    """Return merged AAAK emotion/flag signals for the requested languages.
+
+    Signals live under each locale's ``aaak`` section. Later locales override
+    earlier ones on key collision — so callers can pass ``("en", "pt-br")`` to
+    get English defaults plus Portuguese-specific additions without losing the
+    English coverage.
+
+    Returns a dict with:
+        ``emotion_signals`` — {keyword: emotion_code}
+        ``flag_signals``    — {keyword: flag_label}
+
+    Missing/unknown locales are skipped; English is loaded as a fallback so
+    callers always get a working signal set.
+    """
+    if not languages:
+        languages = ("en",)
+    languages = tuple(_canonical_lang(lang) or lang for lang in languages)
+    key = languages
+    if key in _aaak_cache:
+        return _aaak_cache[key]
+
+    emotions: dict = {}
+    flags: dict = {}
+    found_any = False
+    for lang in languages:
+        section = _load_section(lang, "aaak")
+        if not section:
+            continue
+        found_any = True
+        emo = section.get("emotion_signals") or {}
+        if isinstance(emo, dict):
+            emotions.update({str(k): str(v) for k, v in emo.items()})
+        flg = section.get("flag_signals") or {}
+        if isinstance(flg, dict):
+            flags.update({str(k): str(v) for k, v in flg.items()})
+
+    if not found_any or (not emotions and not flags):
+        section = _load_section("en", "aaak")
+        emo = section.get("emotion_signals") or {}
+        if isinstance(emo, dict):
+            emotions.update({str(k): str(v) for k, v in emo.items()})
+        flg = section.get("flag_signals") or {}
+        if isinstance(flg, dict):
+            flags.update({str(k): str(v) for k, v in flg.items()})
+
+    merged = {"emotion_signals": emotions, "flag_signals": flags}
+    _aaak_cache[key] = merged
+    return merged
+
+
+def get_registry_patterns(languages=("en",)) -> dict:
+    """Return merged entity-registry disambiguation patterns for the requested locales.
+
+    Used by :class:`mempalace.entity_registry.EntityRegistry` to decide whether
+    a candidate name is being used as a person or a concept.
+
+    Returns a dict with:
+        ``common_words`` — set of lowercased ambiguous words (name ↔ concept)
+        ``person_context_patterns`` — list of regex templates ({name} placeholder)
+        ``concept_context_patterns`` — list of regex templates ({name} placeholder)
+
+    Merge is additive (union of common_words, concatenation of patterns with
+    dedup). English is used as a fallback if nothing matches.
+    """
+    if not languages:
+        languages = ("en",)
+    languages = tuple(_canonical_lang(lang) or lang for lang in languages)
+    key = languages
+    if key in _registry_cache:
+        return _registry_cache[key]
+
+    common: set = set()
+    person_patterns: list = []
+    concept_patterns: list = []
+    found_any = False
+    for lang in languages:
+        section = _load_section(lang, "registry")
+        if not section:
+            continue
+        found_any = True
+        for w in section.get("common_words") or []:
+            if isinstance(w, str):
+                common.add(w.lower())
+        for p in section.get("person_context_patterns") or []:
+            if isinstance(p, str):
+                person_patterns.append(p)
+        for p in section.get("concept_context_patterns") or []:
+            if isinstance(p, str):
+                concept_patterns.append(p)
+
+    if not found_any:
+        section = _load_section("en", "registry")
+        for w in section.get("common_words") or []:
+            if isinstance(w, str):
+                common.add(w.lower())
+        for p in section.get("person_context_patterns") or []:
+            if isinstance(p, str):
+                person_patterns.append(p)
+        for p in section.get("concept_context_patterns") or []:
+            if isinstance(p, str):
+                concept_patterns.append(p)
+
+    merged = {
+        "common_words": common,
+        "person_context_patterns": _dedupe(person_patterns),
+        "concept_context_patterns": _dedupe(concept_patterns),
+    }
+    _registry_cache[key] = merged
+    return merged
+
+
 # Auto-load English on import
 load_lang("en")

@@ -371,3 +371,67 @@ def test_summary(tmp_path):
     assert "personal" in s
     assert "Riley" in s
     assert "MemPalace" in s
+
+
+# ── Bilingual disambiguation (pt-br + en) ──────────────────────────────
+
+
+def test_seed_flags_portuguese_ambiguous_name_when_pt_br_enabled(tmp_path):
+    """'Graça' should land in ambiguous_flags when pt-br is one of the locales."""
+    registry = EntityRegistry.load(config_dir=tmp_path, languages=("en", "pt-br"))
+    registry.seed(
+        mode="personal",
+        people=[{"name": "Graça", "relationship": "friend", "context": "personal"}],
+        projects=[],
+    )
+    assert "graça" in registry.ambiguous_flags
+
+
+def test_seed_does_not_flag_portuguese_word_with_english_only(tmp_path):
+    """English-only registry doesn't know 'Graça' is ambiguous."""
+    registry = EntityRegistry.load(config_dir=tmp_path, languages=("en",))
+    registry.seed(
+        mode="personal",
+        people=[{"name": "Graça", "relationship": "friend", "context": "personal"}],
+        projects=[],
+    )
+    assert "graça" not in registry.ambiguous_flags
+
+
+def test_disambiguate_portuguese_person_context(tmp_path):
+    """'Com Graça' (person context in pt-br) resolves 'Graça' as a person."""
+    registry = EntityRegistry.load(config_dir=tmp_path, languages=("en", "pt-br"))
+    registry.seed(
+        mode="personal",
+        people=[{"name": "Graça", "relationship": "aunt", "context": "personal"}],
+        projects=[],
+    )
+    result = registry.lookup("Graça", context="almocei com Graça ontem")
+    assert result["type"] == "person"
+
+
+def test_disambiguate_portuguese_concept_context(tmp_path):
+    """'Pela graça de Deus' (concept context in pt-br) stays ambiguous."""
+    registry = EntityRegistry.load(config_dir=tmp_path, languages=("en", "pt-br"))
+    registry.seed(
+        mode="personal",
+        people=[{"name": "Graça", "relationship": "aunt", "context": "personal"}],
+        projects=[],
+    )
+    # Concept patterns outscore person patterns here.
+    result = registry._disambiguate(
+        "Graça", "sobrevivi pela graça de Deus", registry.people["Graça"]
+    )
+    assert result is not None
+    assert result["type"] == "concept"
+    assert result["disambiguated_by"] == "context_patterns"
+
+
+def test_entity_registry_uses_config_languages_by_default(tmp_path):
+    """Load() without explicit languages pulls from MempalaceConfig."""
+    from mempalace.config import MempalaceConfig
+
+    MempalaceConfig(config_dir=tmp_path).set_entity_languages(["en", "pt-br"])
+    registry = EntityRegistry.load(config_dir=tmp_path)
+    assert "pt-br" in registry._languages
+    assert "graça" in registry._patterns()["common_words"]

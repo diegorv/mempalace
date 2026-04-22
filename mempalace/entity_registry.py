@@ -297,22 +297,63 @@ class EntityRegistry:
 
     DEFAULT_PATH = Path.home() / ".mempalace" / "entity_registry.json"
 
-    def __init__(self, data: dict, path: Path):
+    def __init__(self, data: dict, path: Path, languages: Optional[tuple] = None):
         self._data = data
         self._path = path
+        # Locales whose disambiguation patterns should apply. Resolved lazily
+        # via ``_patterns()`` so we don't pay the merge cost for callers that
+        # never disambiguate.
+        self._languages = tuple(languages) if languages else ("en",)
+        self._patterns_cache: Optional[dict] = None
+
+    def _patterns(self) -> dict:
+        """Return merged common_words + person/concept patterns for ``self._languages``.
+
+        Cached per-instance. Falls back to English defaults if i18n loading fails.
+        """
+        if self._patterns_cache is not None:
+            return self._patterns_cache
+        try:
+            from mempalace.i18n import get_registry_patterns
+
+            merged = get_registry_patterns(self._languages)
+        except Exception:
+            merged = None
+        if not merged or not merged.get("person_context_patterns"):
+            merged = {
+                "common_words": set(COMMON_ENGLISH_WORDS),
+                "person_context_patterns": list(PERSON_CONTEXT_PATTERNS),
+                "concept_context_patterns": list(CONCEPT_CONTEXT_PATTERNS),
+            }
+        self._patterns_cache = merged
+        return merged
 
     # ── Load / Save ──────────────────────────────────────────────────────────
 
     @classmethod
-    def load(cls, config_dir: Optional[Path] = None) -> "EntityRegistry":
+    def load(
+        cls,
+        config_dir: Optional[Path] = None,
+        languages: Optional[tuple] = None,
+    ) -> "EntityRegistry":
         path = (Path(config_dir) / "entity_registry.json") if config_dir else cls.DEFAULT_PATH
+        # If caller didn't specify, pull the configured entity_languages from
+        # MempalaceConfig so CLI/MCP callers get pt-br ambiguity checks for
+        # free when they've set MEMPALACE_ENTITY_LANGUAGES.
+        if languages is None:
+            try:
+                from mempalace.config import MempalaceConfig
+
+                languages = tuple(MempalaceConfig(config_dir=config_dir).entity_languages)
+            except Exception:
+                languages = ("en",)
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                return cls(data, path)
+                return cls(data, path, languages=languages)
             except (json.JSONDecodeError, OSError):
                 pass
-        return cls(cls._empty(), path)
+        return cls(cls._empty(), path, languages=languages)
 
     def save(self):
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -398,10 +439,13 @@ class EntityRegistry:
                     "canonical": name,
                 }
 
-        # Flag ambiguous names (also common English words)
+        # Flag ambiguous names (words that double as common vocabulary in any
+        # of the configured locales). Uses the language-aware merged set so
+        # a pt-br+en user gets "Graça" flagged as well as "Grace".
+        common = self._patterns()["common_words"]
         ambiguous = []
         for name in self._data["people"]:
-            if name.lower() in COMMON_ENGLISH_WORDS:
+            if name.lower() in common:
                 ambiguous.append(name.lower())
         self._data["ambiguous_flags"] = ambiguous
 
@@ -480,15 +524,17 @@ class EntityRegistry:
         name_lower = word.lower()
         ctx_lower = context.lower()
 
-        # Check person context patterns
+        patterns = self._patterns()
+
+        # Check person context patterns (language-aware union)
         person_score = 0
-        for pat in PERSON_CONTEXT_PATTERNS:
+        for pat in patterns["person_context_patterns"]:
             if re.search(pat.format(name=re.escape(name_lower)), ctx_lower):
                 person_score += 1
 
-        # Check concept context patterns
+        # Check concept context patterns (language-aware union)
         concept_score = 0
-        for pat in CONCEPT_CONTEXT_PATTERNS:
+        for pat in patterns["concept_context_patterns"]:
             if re.search(pat.format(name=re.escape(name_lower)), ctx_lower):
                 concept_score += 1
 
@@ -574,7 +620,7 @@ class EntityRegistry:
                 "relationship": relationship,
                 "confidence": 0.90,
             }
-            if word.lower() in COMMON_ENGLISH_WORDS:
+            if word.lower() in self._patterns()["common_words"]:
                 flags = self._data.setdefault("ambiguous_flags", [])
                 if word.lower() not in flags:
                     flags.append(word.lower())
@@ -615,7 +661,7 @@ class EntityRegistry:
                     "confidence": entity["confidence"],
                     "seen_count": frequency,
                 }
-                if name.lower() in COMMON_ENGLISH_WORDS:
+                if name.lower() in self._patterns()["common_words"]:
                     flags = self._data.setdefault("ambiguous_flags", [])
                     if name.lower() not in flags:
                         flags.append(name.lower())
@@ -659,9 +705,10 @@ class EntityRegistry:
         from .palace import _candidate_entity_words
 
         candidates = _candidate_entity_words(query)
+        common = self._patterns()["common_words"]
         unknown = []
         for word in set(candidates):
-            if word.lower() in COMMON_ENGLISH_WORDS:
+            if word.lower() in common:
                 continue
             result = self.lookup(word)
             if result["type"] == "unknown":

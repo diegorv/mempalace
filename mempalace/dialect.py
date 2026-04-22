@@ -320,7 +320,11 @@ class Dialect:
     """
 
     def __init__(
-        self, entities: Dict[str, str] = None, skip_names: List[str] = None, lang: str = None
+        self,
+        entities: Dict[str, str] = None,
+        skip_names: List[str] = None,
+        lang: str = None,
+        languages: tuple = None,
     ):
         """
         Args:
@@ -330,6 +334,9 @@ class Dialect:
             skip_names: Names to skip (fictional characters, etc.)
             lang: Language code (e.g. "fr", "ko"). Loads AAAK instruction
                   and regex patterns from i18n dictionary.
+            languages: Optional tuple of locale codes whose emotion/flag
+                  signals should be merged for detection (e.g. ``("en", "pt-br")``).
+                  Falls back to ``(lang,)`` or ``("en",)``.
         """
         self.entity_codes = {}
         if entities:
@@ -339,13 +346,31 @@ class Dialect:
         self.skip_names = [n.lower() for n in (skip_names or [])]
 
         # Load language-specific AAAK instruction and regex patterns
-        from mempalace.i18n import load_lang, t, current_lang, get_regex
+        from mempalace.i18n import (
+            load_lang,
+            t,
+            current_lang,
+            get_regex,
+            get_aaak_signals,
+        )
 
         if lang:
             load_lang(lang)
         self.lang = lang or current_lang()
         self.aaak_instruction = t("aaak.instruction")
         self.lang_regex = get_regex()
+
+        # Resolve detection signals: explicit `languages` wins; otherwise
+        # derive from `lang`; otherwise fall back to English.
+        if languages:
+            self.languages = tuple(languages)
+        elif lang:
+            self.languages = (lang,)
+        else:
+            self.languages = ("en",)
+        signals = get_aaak_signals(self.languages)
+        self.emotion_signals = signals["emotion_signals"] or _EMOTION_SIGNALS
+        self.flag_signals = signals["flag_signals"] or _FLAG_SIGNALS
 
     @classmethod
     def from_config(cls, config_path: str) -> "Dialect":
@@ -432,7 +457,7 @@ class Dialect:
         text_lower = text.lower()
         detected = []
         seen = set()
-        for keyword, code in _EMOTION_SIGNALS.items():
+        for keyword, code in self.emotion_signals.items():
             if keyword in text_lower and code not in seen:
                 detected.append(code)
                 seen.add(code)
@@ -443,7 +468,7 @@ class Dialect:
         text_lower = text.lower()
         detected = []
         seen = set()
-        for keyword, flag in _FLAG_SIGNALS.items():
+        for keyword, flag in self.flag_signals.items():
             if keyword in text_lower and flag not in seen:
                 detected.append(flag)
                 seen.add(flag)

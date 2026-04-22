@@ -1,6 +1,12 @@
 """Smoke tests for i18n dictionaries + Dialect integration."""
 
-from mempalace.i18n import load_lang, t, available_languages
+from mempalace.i18n import (
+    load_lang,
+    t,
+    available_languages,
+    get_aaak_signals,
+    get_registry_patterns,
+)
 from mempalace.dialect import Dialect
 
 
@@ -155,7 +161,86 @@ def test_direct_address_key_is_singular_string_for_all_locales():
         )
         if "direct_address_pattern" in section:
             val = section["direct_address_pattern"]
-            assert isinstance(
-                val, str
-            ), f"{lang}: 'direct_address_pattern' must be str, got {type(val).__name__}"
+            assert isinstance(val, str), (
+                f"{lang}: 'direct_address_pattern' must be str, got {type(val).__name__}"
+            )
             assert val, f"{lang}: 'direct_address_pattern' is empty"
+
+
+# ── get_aaak_signals ──────────────────────────────────────────────────
+
+
+def test_aaak_signals_english_has_decided_to_decision():
+    signals = get_aaak_signals(("en",))
+    assert signals["flag_signals"].get("decided") == "DECISION"
+    assert signals["emotion_signals"].get("worried") == "anx"
+
+
+def test_aaak_signals_pt_br_has_portuguese_keywords():
+    signals = get_aaak_signals(("pt-br",))
+    assert signals["flag_signals"].get("decidi") == "DECISION"
+    assert signals["emotion_signals"].get("preocupado") == "anx"
+
+
+def test_aaak_signals_bilingual_union_covers_both():
+    """Bilingual load must keep English keys AND add Portuguese ones."""
+    signals = get_aaak_signals(("en", "pt-br"))
+    assert signals["flag_signals"].get("decided") == "DECISION"  # en
+    assert signals["flag_signals"].get("decidi") == "DECISION"  # pt-br
+
+
+def test_aaak_signals_unknown_locale_falls_back_to_english():
+    signals = get_aaak_signals(("klingon",))
+    # English defaults still reachable
+    assert signals["flag_signals"].get("decided") == "DECISION"
+
+
+# ── get_registry_patterns ─────────────────────────────────────────────
+
+
+def test_registry_patterns_english_common_words():
+    patterns = get_registry_patterns(("en",))
+    assert "grace" in patterns["common_words"]
+    assert "may" in patterns["common_words"]
+    assert len(patterns["person_context_patterns"]) > 0
+    assert len(patterns["concept_context_patterns"]) > 0
+
+
+def test_registry_patterns_pt_br_common_words():
+    patterns = get_registry_patterns(("pt-br",))
+    assert "graça" in patterns["common_words"]
+    assert "esperança" in patterns["common_words"]
+
+
+def test_registry_patterns_bilingual_union():
+    patterns = get_registry_patterns(("en", "pt-br"))
+    assert "grace" in patterns["common_words"]
+    assert "graça" in patterns["common_words"]
+
+
+def test_registry_patterns_unknown_locale_falls_back_to_english():
+    patterns = get_registry_patterns(("sindarin",))
+    assert "grace" in patterns["common_words"]
+
+
+# ── Dialect + language-aware signals ─────────────────────────────────
+
+
+def test_dialect_detects_portuguese_decision_flag():
+    """A Dialect initialized with pt-br picks up Portuguese flag keywords."""
+    d = Dialect(languages=("en", "pt-br"))
+    flags = d._detect_flags("decidi migrar para Postgres em vez de Mongo")
+    assert "DECISION" in flags
+
+
+def test_dialect_detects_portuguese_emotion_signal():
+    d = Dialect(languages=("pt-br",))
+    emotions = d._detect_emotions("fiquei preocupado com o prazo")
+    assert "anx" in emotions
+
+
+def test_dialect_default_english_still_works():
+    """No-argument Dialect keeps English detection behavior intact."""
+    d = Dialect()
+    flags = d._detect_flags("we decided to switch databases")
+    assert "DECISION" in flags
