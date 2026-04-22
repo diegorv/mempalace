@@ -52,6 +52,10 @@ chroma = "mempalace.backends.chroma:ChromaBackend"
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.4.0", "psutil>=5.9"]
 spellcheck = ["autocorrect>=2.0"]
+# Multilingual embedding support. Required only when MEMPALACE_EMBEDDING_MODEL
+# points to a non-default model (e.g. multilingual-e5-small for pt-BR + en).
+# The default ChromaDB MiniLM path needs nothing extra.
+multilingual = ["sentence-transformers>=2.2"]
 
 [dependency-groups]
 dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.4.0", "psutil>=5.9"]

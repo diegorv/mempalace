@@ -117,3 +117,60 @@ def test_kg_value_rejects_null_bytes():
 def test_kg_value_rejects_over_length():
     with pytest.raises(ValueError):
         sanitize_kg_value("a" * 129)
+
+
+# ── embedding_model config (F1) ────────────────────────────────────────
+
+
+def test_embedding_model_defaults_to_none(tmp_path, monkeypatch):
+    from mempalace.config import MempalaceConfig
+
+    monkeypatch.delenv("MEMPALACE_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("MEMPAL_EMBEDDING_MODEL", raising=False)
+    cfg = MempalaceConfig(config_dir=tmp_path)
+    assert cfg.embedding_model is None
+
+
+def test_embedding_model_from_env(tmp_path, monkeypatch):
+    from mempalace.config import MempalaceConfig
+
+    monkeypatch.setenv("MEMPALACE_EMBEDDING_MODEL", "multilingual-e5-small")
+    cfg = MempalaceConfig(config_dir=tmp_path)
+    assert cfg.embedding_model == "multilingual-e5-small"
+
+
+def test_embedding_model_env_overrides_file(tmp_path, monkeypatch):
+    from mempalace.config import MempalaceConfig
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "config.json").write_text(
+        json.dumps({"embedding_model": "paraphrase-multilingual"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("MEMPALACE_EMBEDDING_MODEL", "multilingual-e5-base")
+    cfg = MempalaceConfig(config_dir=tmp_path)
+    assert cfg.embedding_model == "multilingual-e5-base"
+
+
+def test_set_embedding_model_persists(tmp_path, monkeypatch):
+    from mempalace.config import MempalaceConfig
+
+    monkeypatch.delenv("MEMPALACE_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("MEMPAL_EMBEDDING_MODEL", raising=False)
+    cfg = MempalaceConfig(config_dir=tmp_path)
+    cfg.set_embedding_model("multilingual-e5-small")
+    written = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert written["embedding_model"] == "multilingual-e5-small"
+    assert cfg.embedding_model == "multilingual-e5-small"
+
+
+def test_set_embedding_model_clear(tmp_path, monkeypatch):
+    from mempalace.config import MempalaceConfig
+
+    monkeypatch.delenv("MEMPALACE_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("MEMPAL_EMBEDDING_MODEL", raising=False)
+    cfg = MempalaceConfig(config_dir=tmp_path)
+    cfg.set_embedding_model("multilingual-e5-small")
+    cfg.set_embedding_model(None)
+    written = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert "embedding_model" not in written
+    assert cfg.embedding_model is None

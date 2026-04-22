@@ -8,6 +8,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Optional
 
 
 # ── Input validation ──────────────────────────────────────────────────────────
@@ -175,6 +176,51 @@ class MempalaceConfig:
     def collection_name(self):
         """ChromaDB collection name."""
         return self._file_config.get("collection_name", DEFAULT_COLLECTION_NAME)
+
+    @property
+    def embedding_model(self):
+        """Embedding model identifier.
+
+        ``None`` means "use the backend's default" (ChromaDB's built-in
+        ``all-MiniLM-L6-v2`` via onnxruntime). Any other value is a model
+        identifier understood by the resolver in ``mempalace.embedders``
+        (e.g. ``"multilingual-e5-small"``, ``"multilingual-e5-base"``, or
+        any HuggingFace repo name when ``sentence-transformers`` is
+        installed).
+
+        Resolution order: env var > config file > None (default).
+
+        Switching the model requires rebuilding the palace — embeddings
+        from different models are not comparable in the same HNSW space.
+        """
+        env_val = os.environ.get("MEMPALACE_EMBEDDING_MODEL") or os.environ.get(
+            "MEMPAL_EMBEDDING_MODEL"
+        )
+        if env_val:
+            return env_val.strip() or None
+        val = self._file_config.get("embedding_model")
+        return val.strip() if isinstance(val, str) and val.strip() else None
+
+    def set_embedding_model(self, model: Optional[str]):
+        """Persist the embedding model choice to ``config.json``.
+
+        Passing ``None`` clears the override (backend default will be used).
+        """
+        if model is None or not str(model).strip():
+            self._file_config.pop("embedding_model", None)
+        else:
+            self._file_config["embedding_model"] = str(model).strip()
+        self._config_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(self._config_file, "w", encoding="utf-8") as f:
+                json.dump(self._file_config, f, indent=2, ensure_ascii=False)
+        except OSError:
+            pass
+        try:
+            self._config_file.chmod(0o600)
+        except (OSError, NotImplementedError):
+            pass
+        return self._file_config.get("embedding_model")
 
     @property
     def people_map(self):

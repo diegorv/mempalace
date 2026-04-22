@@ -443,3 +443,89 @@ def test_quarantine_stale_hnsw_skips_already_quarantined(tmp_path):
     moved = quarantine_stale_hnsw(str(palace), stale_seconds=3600.0)
     assert moved == []
     assert drift.exists()
+
+
+# ── Embedder identity check (F1) ───────────────────────────────────────
+
+
+class _FakeEmbedder:
+    """ChromaDB-compatible dummy embedding function.
+
+    ChromaDB 0.4.16+ validates the ``__call__`` signature against
+    ``(self, input)`` and looks up ``.name()``. This class mimics the
+    accepted protocol with a trivial zero vector.
+    """
+
+    def __call__(self, input):
+        return [[0.0] * 8 for _ in input]
+
+    def name(self):
+        return "fake"
+
+    def is_legacy(self):
+        return True
+
+    def get_config(self):
+        return {}
+
+    def default_space(self):
+        return "cosine"
+
+    def supported_spaces(self):
+        return ["cosine", "l2", "ip"]
+
+
+def test_embedding_model_stored_in_collection_metadata(tmp_path, monkeypatch):
+    """When config.embedding_model is set, the collection metadata records it."""
+    from unittest.mock import patch
+
+    backend = ChromaBackend()
+
+    monkeypatch.setenv("MEMPALACE_EMBEDDING_MODEL", "multilingual-e5-small")
+    with patch(
+        "mempalace.embedders.get_embedding_function",
+        return_value=_FakeEmbedder(),
+    ):
+        col = backend.get_collection(str(tmp_path), "mempalace_drawers", create=True)
+    assert col._collection.metadata.get("mempalace:embedding_model") == "multilingual-e5-small"
+
+
+def test_embedder_identity_mismatch_raises(tmp_path, monkeypatch):
+    """Opening a palace with a different model than it was built with raises."""
+    from unittest.mock import patch
+
+    from mempalace.backends.base import EmbedderIdentityMismatchError
+
+    backend = ChromaBackend()
+
+    # Build with e5-small
+    monkeypatch.setenv("MEMPALACE_EMBEDDING_MODEL", "multilingual-e5-small")
+    with patch(
+        "mempalace.embedders.get_embedding_function",
+        return_value=_FakeEmbedder(),
+    ):
+        backend.get_collection(str(tmp_path), "mempalace_drawers", create=True)
+
+    # Drop the cached client so the next call re-opens and re-reads metadata.
+    backend.close_palace(PalaceRef(id=str(tmp_path), local_path=str(tmp_path)))
+
+    # Try to re-open with a different model → must raise
+    monkeypatch.setenv("MEMPALACE_EMBEDDING_MODEL", "multilingual-e5-base")
+    with patch(
+        "mempalace.embedders.get_embedding_function",
+        return_value=_FakeEmbedder(),
+    ):
+        with pytest.raises(EmbedderIdentityMismatchError):
+            backend.get_collection(str(tmp_path), "mempalace_drawers", create=False)
+
+
+def test_embedder_identity_no_mismatch_when_defaults(tmp_path, monkeypatch):
+    """Palaces built without a custom model open cleanly with the default."""
+    monkeypatch.delenv("MEMPALACE_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("MEMPAL_EMBEDDING_MODEL", raising=False)
+
+    backend = ChromaBackend()
+    backend.get_collection(str(tmp_path), "mempalace_drawers", create=True)
+    backend.close_palace(PalaceRef(id=str(tmp_path), local_path=str(tmp_path)))
+    # Re-open: no stored model, no configured model → no mismatch.
+    backend.get_collection(str(tmp_path), "mempalace_drawers", create=False)

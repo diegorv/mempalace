@@ -159,6 +159,7 @@ Settings resolve from environment variables first, then `~/.mempalace/config.jso
 | --- | --- |
 | `MEMPALACE_PALACE_PATH` | Override the palace data directory (default `~/.mempalace/palace`). |
 | `MEMPALACE_ENTITY_LANGUAGES` | Comma-separated locale list for entity detection (e.g. `en,pt-br`). Available locales: `be, de, en, es, fr, hi, id, it, ja, ko, pt-br, ru, zh-CN, zh-TW`. Defaults to `en`. |
+| `MEMPALACE_EMBEDDING_MODEL` | Embedding model override. Empty = default (`all-MiniLM-L6-v2`, English-first). Supported aliases: `multilingual-e5-small`, `multilingual-e5-base`, `multilingual-e5-large`, `paraphrase-multilingual`. Any other value is treated as a HuggingFace repo name. |
 
 Example — bilingual Portuguese + English:
 
@@ -168,6 +169,23 @@ mempalace mine ~/conversations
 ```
 
 `mempalace init` also prompts for languages interactively and persists the choice to `config.json`.
+
+### Switching the embedding model
+
+The default embedder (`all-MiniLM-L6-v2`, 384 dim, 256-token context) is trained primarily on English and degrades cross-lingually. For pt-BR + en or other multilingual corpora, switch to an E5-family model:
+
+```bash
+pip install "mempalace[multilingual]"
+export MEMPALACE_EMBEDDING_MODEL="multilingual-e5-small"
+mempalace init ~/my-palace  # fresh palace
+mempalace mine ~/conversations
+```
+
+Notes:
+
+- Embeddings from different models are not comparable — switching requires a fresh palace. Opening an existing palace with a different model than it was built with raises `EmbedderIdentityMismatchError`.
+- The chosen model is recorded in the ChromaDB collection metadata under `mempalace:embedding_model` for auditability.
+- `multilingual-e5-*` models use `query: ` / `passage: ` prefixes automatically — no manual wrapping needed.
 
 ---
 

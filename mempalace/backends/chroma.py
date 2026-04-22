@@ -120,8 +120,7 @@ def quarantine_stale_hnsw(palace_path: str, stale_seconds: float = 3600.0) -> li
             os.rename(seg_dir, target)
             moved.append(target)
             logger.warning(
-                "Quarantined stale HNSW segment %s "
-                "(sqlite %.0fs newer than HNSW); renamed to %s",
+                "Quarantined stale HNSW segment %s (sqlite %.0fs newer than HNSW); renamed to %s",
                 seg_dir,
                 sqlite_mtime - hnsw_mtime,
                 target,
@@ -530,15 +529,65 @@ class ChromaBackend(BaseBackend):
 
         client = self._client(palace_path)
         hnsw_space = "cosine"
+        embedding_model = None
         if options and isinstance(options, dict):
             hnsw_space = options.get("hnsw_space", hnsw_space)
+            embedding_model = options.get("embedding_model")
+
+        # Allow the process-wide MempalaceConfig to drive the choice when the
+        # caller didn't pass it explicitly. Keeps existing callers (which
+        # ignore options) on the default embedder unless the user opts in
+        # via MEMPALACE_EMBEDDING_MODEL or config.json.
+        if embedding_model is None:
+            try:
+                from ..config import MempalaceConfig
+
+                embedding_model = MempalaceConfig().embedding_model
+            except Exception:
+                embedding_model = None
+
+        embedding_function = None
+        if embedding_model:
+            from ..embedders import get_embedding_function
+
+            # Let EmbedderNotAvailable propagate — a user who requested a
+            # specific model should see a clean error, not a silent fallback
+            # to MiniLM which would produce unusable cross-language recall.
+            embedding_function = get_embedding_function(embedding_model)
+
+        metadata = {"hnsw:space": hnsw_space}
+        if embedding_model:
+            metadata["mempalace:embedding_model"] = embedding_model
 
         if create:
-            collection = client.get_or_create_collection(
-                collection_name, metadata={"hnsw:space": hnsw_space}
-            )
+            kwargs = {"name": collection_name, "metadata": metadata}
+            if embedding_function is not None:
+                kwargs["embedding_function"] = embedding_function
+            collection = client.get_or_create_collection(**kwargs)
         else:
-            collection = client.get_collection(collection_name)
+            kwargs = {"name": collection_name}
+            if embedding_function is not None:
+                kwargs["embedding_function"] = embedding_function
+            collection = client.get_collection(**kwargs)
+
+        # Embedder identity check (RFC 001): if the palace was written with
+        # one model and the caller now asks for a different one, fail loudly
+        # instead of silently producing mixed-vector queries that retrieve
+        # garbage.
+        try:
+            stored = (collection.metadata or {}).get("mempalace:embedding_model")
+        except Exception:
+            stored = None
+        if stored and embedding_model and stored != embedding_model:
+            from .base import EmbedderIdentityMismatchError
+
+            raise EmbedderIdentityMismatchError(
+                f"Palace at {palace_path!r} was built with embedding model "
+                f"{stored!r} but MempalaceConfig.embedding_model is "
+                f"{embedding_model!r}. Switching models requires rebuilding "
+                "the palace. Either revert MEMPALACE_EMBEDDING_MODEL, or "
+                "rebuild with: mempalace init <dir> --force && mempalace mine <dir>."
+            )
         return ChromaCollection(collection)
 
     def close_palace(self, palace) -> None:
